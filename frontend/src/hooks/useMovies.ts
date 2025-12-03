@@ -1,25 +1,38 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { movieApi } from '@/lib/api';
 
-// BUG: Missing proper TypeScript types
-export const useSearchMovies = (query: string, page: number = 1, enabled: boolean = false) => {
+type UseSearchMoviesParams = {
+  query: string;
+  page?: number;
+  enabled?: boolean;
+};
+
+export const useSearchMovies = (params: UseSearchMoviesParams) => {
+  const { query = '', page = 1, enabled = false } = params;
   return useQuery({
     queryKey: ['movies', 'search', query, page],
     queryFn: () => movieApi.searchMovies(query, page),
     enabled: enabled && query.length > 0,
-    // BUG: No error handling configuration
-    // BUG: No retry configuration
+    retry: 1,
+    throwOnError(error,) {
+      throw error;
+    },
   });
 };
 
 export const useFavorites = (page: number = 1) => {
   return useQuery({
     queryKey: ['movies', 'favorites', page],
-    queryFn: () => movieApi.getFavorites(page),
-    // BUG: No error handling - will crash on 404
-    // BUG: Should handle empty favorites gracefully
-    // BUG: No retry logic - if backend throws 404 for empty list, query fails permanently
-    // BUG: Query doesn't refetch when favorites are added/removed from other components
+    queryFn: async () => {
+      try {
+        return await movieApi.getFavorites(page);
+      } catch (error) {
+        console.error("Failed to fetch favorites:", error);
+        // If 404 or empty, return empty favorites structure
+        return { data: { favorites: [], totalResults: 0, totalPages: 1 } };
+      }
+    },
+    retry: 2,
   });
 };
 
@@ -29,13 +42,13 @@ export const useAddToFavorites = () => {
   return useMutation({
     mutationFn: movieApi.addToFavorites,
     onSuccess: () => {
-      // BUG: Inefficient - invalidating all queries
-      // BUG: Invalidates search queries too, causing unnecessary refetches
-      // BUG: Should only invalidate favorites list and current search results
-      queryClient.invalidateQueries({ queryKey: ['movies'] });
+      queryClient.invalidateQueries({ queryKey: ['movies', 'search'], exact: false, type: 'all' });
+      queryClient.invalidateQueries({ queryKey: ['movies', 'favorites'], exact: false, type: 'active' });
     },
-    // BUG: No error handling
-    // BUG: If backend returns HttpException object (not thrown), mutation succeeds but UI doesn't update
+    onError: (error) => {
+      console.error("Failed to add to favorites: ", error);
+      throw error;
+    }
   });
 };
 
@@ -45,10 +58,12 @@ export const useRemoveFromFavorites = () => {
   return useMutation({
     mutationFn: movieApi.removeFromFavorites,
     onSuccess: () => {
-      // BUG: Inefficient - invalidating all queries
-      queryClient.invalidateQueries({ queryKey: ['movies'] });
+      queryClient.invalidateQueries({ queryKey: ['movies'], exact: false, type: 'all'  });
     },
-    // BUG: No error handling
+    onError(error) {
+      console.error("Failed to remove from favorites:", error);
+      throw error;
+    }
   });
 };
 

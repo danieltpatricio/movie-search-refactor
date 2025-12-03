@@ -22,18 +22,13 @@ const Pagination = ({ currentPage, totalPages, onPageChange }: PaginationProps) 
   const maxVisiblePages = 5;
   const halfVisible = Math.floor(maxVisiblePages / 2);
 
-  let startPage = Math.max(1, currentPage - halfVisible);
+  const startPage = Math.max(1, Math.min(
+    currentPage - halfVisible,
+    totalPages - maxVisiblePages + 1
+  ));
   const endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
 
-  // BUG: Complex logic, could be simplified
-  if (endPage - startPage + 1 < maxVisiblePages) {
-    startPage = Math.max(1, endPage - maxVisiblePages + 1);
-  }
-
-  const pages = Array.from(
-    { length: endPage - startPage + 1 },
-    (_, i) => startPage + i
-  );
+  const pages = Array.from({ length: endPage - startPage + 1 }, (_, i) => startPage + i + 1);
 
   return (
     <div className="flex items-center justify-center gap-2 mt-8">
@@ -46,12 +41,12 @@ const Pagination = ({ currentPage, totalPages, onPageChange }: PaginationProps) 
         <ChevronLeft className="h-4 w-4" />
       </Button>
 
-      {/* BUG: Complex conditional rendering */}
-      {startPage > 1 && (
+      {!!startPage && (
         <>
           <Button
-            variant="secondary"
+            variant={1 === currentPage ? "default" : "secondary"}
             onClick={() => onPageChange(1)}
+            className={1 === currentPage ? "bg-gradient-primary" : ""}
           >
             1
           </Button>
