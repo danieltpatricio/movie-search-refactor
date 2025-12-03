@@ -1,25 +1,37 @@
 import { Movie } from "@/types/movie";
+import Image from "next/image";
+import { memo, useState } from "react";
 
 interface MovieCardProps {
   movie: Movie;
   isFavorite: boolean;
+  loadingToggleFavorite: boolean;
   onToggleFavorite: (movie: Movie) => void;
 }
 
-// BUG: Not using React.memo for performance
-const MovieCard = ({ movie, isFavorite, onToggleFavorite }: MovieCardProps) => {
+const MovieCard = ({ movie, isFavorite, loadingToggleFavorite, onToggleFavorite }: MovieCardProps) => {
+  const [errImg, setErrImg] = useState(false);
+
+  const handleErrorImg = () => {
+    setErrImg(true);
+  }
+
+  const handleToggleFavorite = () => {
+    onToggleFavorite(movie);
+  }
+
   return (
     <div className="group relative bg-white rounded-lg overflow-hidden hover:mouse-pointer shadow-md hover:shadow-lg transition-all duration-300 hover:-translate-y-1">
-      <div className="relative aspect-[2/3] overflow-hidden">
-        {/* BUG: No error handling for broken images */}
-        {/* BUG: If poster URL is invalid or 404, image fails to load but no fallback */}
-        {/* BUG: Poster might be empty string "", which passes the check but shows broken image */}
-        {movie.poster && movie.poster !== "N/A" ? (
-          <img
+      <div className="relative aspect-2/3 overflow-hidden">
+        {!errImg && movie.poster?.trim() && movie.poster !== "N/A" ? (
+          <Image
             src={movie.poster}
             alt={movie.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            // BUG: No onError handler for failed image loads
+            onError={handleErrorImg}
+            width={300}
+            height={450}
+            unoptimized
           />
         ) : (
           <div className="w-full h-full bg-gray-100 flex items-center justify-center">
@@ -31,22 +43,19 @@ const MovieCard = ({ movie, isFavorite, onToggleFavorite }: MovieCardProps) => {
             </div>
           </div>
         )}
-        
+
         <button
-          onClick={() => onToggleFavorite(movie)}
-          // BUG: No loading state, can be clicked multiple times
-          // BUG: No disabled state during mutation - rapid clicks cause race conditions
-          // BUG: If mutation is in progress, button should be disabled
-          className={`absolute top-2 right-2 p-2 rounded-full transition-all duration-200 ${
-            isFavorite
+          onClick={handleToggleFavorite}
+          disabled={loadingToggleFavorite}
+          className={`absolute top-2 right-2 p-2 rounded-full transition-all duration-200 ${isFavorite
               ? "bg-red-500 text-white hover:bg-red-600"
               : "bg-white/80 text-gray-600 hover:bg-white hover:text-red-500"
-          }`}
+            }`}
         >
-          <svg 
-            className={`h-4 w-4 ${isFavorite ? "fill-current" : ""}`} 
-            fill="none" 
-            stroke="currentColor" 
+          <svg
+            className={`h-4 w-4 ${isFavorite ? "fill-current" : ""}`}
+            fill="none"
+            stroke="currentColor"
             viewBox="0 0 24 24"
           >
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
@@ -71,5 +80,5 @@ const MovieCard = ({ movie, isFavorite, onToggleFavorite }: MovieCardProps) => {
   );
 };
 
-export default MovieCard;
+export default memo(MovieCard);
 

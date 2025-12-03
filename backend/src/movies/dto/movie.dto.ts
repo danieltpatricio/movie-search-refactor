@@ -1,8 +1,19 @@
-// TODO: Add validation decorators
+import { IsNotEmpty, IsString, IsOptional, IsDefined } from "class-validator";
+
 export class MovieDto {
+  @IsString()
+  @IsNotEmpty()
   title: string;
+
+  @IsString()
+  @IsNotEmpty()
   imdbID: string;
-  year: number;
+
+  @IsDefined()
+  @IsString()
+  year: string;
+
+  @IsString()
+  @IsOptional()
   poster: string;
 }
-

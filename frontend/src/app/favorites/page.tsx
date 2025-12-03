@@ -1,51 +1,61 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import MovieCard from "@/components/MovieCard";
 import Pagination from "@/components/pagination";
 
 import { Button } from "@/components/ui/button";
-import { useAddToFavorites, useFavorites, useRemoveFromFavorites } from "@/hooks/useMovies";
+import { useFavorites, useRemoveFromFavorites } from "@/hooks/useMovies";
 import { Movie } from "@/types/movie";
 import Link from "next/link";
+import { toast } from "sonner";
 
 const Favorites = () => {
   const [currentPage, setCurrentPage] = useState(1);
-  // BUG: No error handling - will crash if API returns 404
-  const { data: favorites } = useFavorites(currentPage);
-  
-  const addToFavorites = useAddToFavorites();
+  const [loadingToggleFavorite, setLoadingToggleFavorite] = useState(false);
+  const { data: favorites, error, isLoading, refetch } = useFavorites(currentPage);
   const removeFromFavorites = useRemoveFromFavorites();
-  
+  const totalResults = useMemo(() =>
+    favorites?.data?.totalResults && !isNaN(Number(favorites.data.totalResults))
+      ? favorites?.data.totalResults
+      : 0
+    , [favorites?.data.totalResults]);
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-gradient-hero">
+        <div className="container mx-auto px-4 py-8 text-center">
+          <h2 className="text-2xl font-semibold text-white mb-2">Error Loading Favorites</h2>
+          <p className="text-muted-foreground">Please try again later</p>
+        </div>
+      </div>
+    );
+  }
+
   const handleToggleFavorite = async (movie: Movie) => {
-    // BUG: Inefficient check - should use useMemo
-    // BUG: This check is redundant - all movies on favorites page are favorites
-    // BUG: Logic is inverted - if on favorites page, should always remove
-    const isFavorite = favorites?.data.favorites.some(fav => fav.imdbID === movie.imdbID) ?? false;
-    // BUG: No error handling
-    // BUG: If remove fails, movie stays in list but might be removed from backend
-    if (isFavorite) {
+    if (loadingToggleFavorite) return;
+    setLoadingToggleFavorite(true);
+    try {
       await removeFromFavorites.mutateAsync(movie.imdbID);
-      // BUG: After removal, if on last page and it becomes empty, should navigate to previous page
-    } else {
-      await addToFavorites.mutateAsync(movie);
+      const favoritesCount = favorites?.data.favorites.length ?? 0;
+      if (favoritesCount === 1 && currentPage > 1) {
+        setCurrentPage(currentPage - 1);
+      }
+    } catch {
+      toast.error("Failed to remove from favorites. Please try again.");
+      refetch();
+    } finally {
+      setLoadingToggleFavorite(true);
     }
   };
 
   const handlePageChange = (page: number) => {
-    // BUG: Type mismatch - totalResults might be number instead of string
     if (page >= 1 && page <= (favorites?.data.totalPages || 1)) {
       setCurrentPage(page);
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
-  
-  // BUG: Will crash if favorites is undefined
-  // BUG: totalResults might be number (from backend bug) or string - toString() might fail
-  // BUG: If backend returns number, toString() works but parseInt is redundant
-  // BUG: If backend returns string, parseInt works but toString() is unnecessary
-  const totalResults = parseInt(favorites?.data.totalResults.toString() || '0');
-  
+
   return (
     <div className="min-h-screen bg-gradient-hero">
       <div className="container mx-auto px-4 py-8">
@@ -75,19 +85,18 @@ const Favorites = () => {
         ) : (
           <>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
-              {/* BUG: No loading state */}
-              {favorites?.data.favorites.map((movie) => (
+              {!isLoading && favorites?.data.favorites.map((movie) => (
                 <MovieCard
                   key={movie.imdbID}
                   movie={movie}
                   isFavorite={true}
+                  loadingToggleFavorite={loadingToggleFavorite}
                   onToggleFavorite={handleToggleFavorite}
                 />
               ))}
             </div>
 
-            {/* BUG: Complex conditional */}
-            {favorites?.data.totalPages && favorites.data.totalPages > 1 && (
+            {!!favorites?.data.totalPages && (
               <Pagination
                 currentPage={currentPage}
                 totalPages={favorites.data.totalPages}

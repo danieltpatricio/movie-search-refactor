@@ -1,155 +1,244 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { MovieDto } from './dto/movie.dto';
-import axios from 'axios';
-import * as fs from 'fs';
-import * as path from 'path';
+import {
+  BadRequestException,
+  HttpException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from "@nestjs/common";
+import { MovieDto } from "./dto/movie.dto";
+import { OmdbSearchResponse } from "./interfaces/omdb.interface";
+import axios from "axios";
+import * as fs from "fs";
+import * as path from "path";
 
 @Injectable()
 export class MoviesService {
-  private favorites: any[] = []; // BUG: Should be MovieDto[]
-  private readonly favoritesFilePath = path.join(process.cwd(), 'data', 'favorites.json');
-  
-  // BUG: Hardcoded API key fallback - security issue
-  private readonly baseUrl = `http://www.omdbapi.com/?apikey=${process.env.OMDB_API_KEY || 'demo123'}`;
+  private favorites: MovieDto[] = [];
+  private readonly favoritesFilePath = path.join(
+    process.cwd(),
+    "data",
+    "favorites.json",
+  );
+
+  private get baseUrl(): string {
+    const { OMDB_API_KEY } = process.env;
+    if (!OMDB_API_KEY) {
+      throw new InternalServerErrorException("OMDB_API_KEY is not configured");
+    }
+    return `http://www.omdbapi.com/?apikey=${OMDB_API_KEY}`;
+  }
 
   constructor() {
     this.loadFavorites();
   }
 
   private loadFavorites(): void {
-    // BUG: No error handling for file operations
-    if (fs.existsSync(this.favoritesFilePath)) {
-      const fileContent = fs.readFileSync(this.favoritesFilePath, 'utf-8');
-      this.favorites = JSON.parse(fileContent);
-    } else {
-      // BUG: Directory might not exist, will fail
-      this.favorites = [];
+    try {
+      const dir = path.dirname(this.favoritesFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      if (fs.existsSync(this.favoritesFilePath)) {
+        const fileContent = fs.readFileSync(this.favoritesFilePath, "utf-8");
+        this.favorites = JSON.parse(fileContent) as MovieDto[];
+      } else {
+        this.favorites = [];
+      }
+    } catch (error) {
+      console.error("Error loading favorites:", error);
+      throw new InternalServerErrorException("Failed to load favorites");
     }
   }
 
   private saveFavorites(): void {
-    // BUG: No directory creation check, no error handling
-    fs.writeFileSync(this.favoritesFilePath, JSON.stringify(this.favorites, null, 2));
+    try {
+      const dir = path.dirname(this.favoritesFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(
+        this.favoritesFilePath,
+        JSON.stringify(this.favorites, null, 2),
+      );
+    } catch {
+      throw new InternalServerErrorException("Failed to save favorites");
+    }
   }
 
-  async searchMovies(title: string, page: number = 1): Promise<any> {
-    // BUG: No input validation, no error handling
-    const response = await axios.get(
-      `${this.baseUrl}&s=${title}&plot=full&page=${page}`, // BUG: Missing encodeURIComponent
-    );
-    
-    // BUG: OMDb API returns Response: "False" (string) when no results, not a boolean
-    // This check will fail silently - Response field is always a string
-    if (response.data.Response === false || response.data.Error) {
-      return { movies: [], totalResults: '0' };
+  async searchMovies(
+    title: string,
+    page: number = 1,
+  ): Promise<OmdbSearchResponse> {
+    if (!title || typeof title !== "string" || title.trim().length === 0) {
+      throw new BadRequestException(
+        "Title is required and must be a non-empty string",
+      );
     }
-    
-    return {
-      movies: response.data.Search || [],
-      totalResults: response.data.totalResults || '0'
-    };
+
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException("Page must be a positive integer");
+    }
+
+    try {
+      const encodedTitle = encodeURIComponent(title.trim());
+      const response = await axios.get<OmdbSearchResponse>(
+        `${this.baseUrl}&s=${encodedTitle}&plot=full&page=${page}`,
+      );
+
+      if (response.data.Response === "False" || response.data.Error) {
+        return { Response: "False", Search: [], totalResults: "0" };
+      }
+
+      return {
+        Response: response.data.Response,
+        Search: response.data.Search || [],
+        totalResults: response.data.totalResults || "0",
+      };
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new InternalServerErrorException("Failed to search movies");
+    }
   }
 
   async getMovieByTitle(title: string, page: number = 1) {
-    // BUG: No try-catch, will crash on API errors
-    const response = await this.searchMovies(title, page);
-    
-    // BUG: Inefficient - checking favorites on every search
-    // BUG: favorites array might be stale if file was modified externally
-    const formattedResponse = response.movies.map((movie: any) => {
-      // BUG: Case-sensitive comparison - some IDs might have different casing
-      const isFavorite = this.favorites.find(fav => fav.imdbID === movie.imdbID) !== undefined;
+    try {
+      const response = await this.searchMovies(title, page);
+
+      this.loadFavorites();
+
+      const formattedResponse = (response.Search || []).map((movie) => {
+        const isFavorite = this.favorites.some(
+          (fav) => fav.imdbID.toLowerCase() === movie.imdbID.toLowerCase(),
+        );
+
+        let year: number | string = movie.Year;
+        if (movie.Year && !Number.isNaN(Number(movie.Year))) {
+          year = parseInt(movie.Year, 10);
+        }
+
+        return {
+          title: movie.Title,
+          imdbID: movie.imdbID,
+          year,
+          poster: movie.Poster,
+          isFavorite,
+        };
+      });
+
       return {
-        title: movie.Title,
-        imdbID: movie.imdbID,
-        year: movie.Year, // BUG: Should parse to number, also handles "1999-2000" format incorrectly
-        poster: movie.Poster,
-        isFavorite,
+        data: {
+          movies: formattedResponse,
+          count: formattedResponse.length,
+          totalResults: response.totalResults || "0",
+        },
       };
-    });
-    
-    return {
-      data: {
-        movies: formattedResponse,
-        count: formattedResponse.length,
-        totalResults: response.totalResults,
-      },
-    };
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw new InternalServerErrorException("Failed to fetch movies");
+    }
   }
 
   addToFavorites(movieToAdd: MovieDto) {
-    // BUG: No validation that movieToAdd has required fields
-    // BUG: Using find instead of some for performance
-    // BUG: Not reloading favorites from file - if file was modified, this array is stale
-    const foundMovie = this.favorites.find((movie) => movie.imdbID === movieToAdd.imdbID);
-    if (foundMovie) {
-      // BUG: Returning error instead of throwing
-      return new HttpException(
-        'Movie already in favorites',
-        HttpStatus.BAD_REQUEST,
-      );
+    if (
+      !movieToAdd ||
+      !movieToAdd.imdbID ||
+      typeof movieToAdd.imdbID !== "string" ||
+      movieToAdd.imdbID.trim().length === 0
+    ) {
+      throw new BadRequestException("Invalid movie data: imdbID is required");
     }
-    
-    // BUG: Not validating movie structure
-    // BUG: Not checking if movieToAdd has all required fields (poster might be missing)
+
+    this.loadFavorites();
+
+    const alreadyExists = this.favorites.some(
+      (fav) => fav.imdbID.toLowerCase() === movieToAdd.imdbID.toLowerCase(),
+    );
+
+    if (alreadyExists) {
+      throw new BadRequestException("Movie already in favorites");
+    }
+
     this.favorites.push(movieToAdd);
     this.saveFavorites();
-    
-    // BUG: Not reloading favorites after save - if save fails silently, state is inconsistent
+
     return {
       data: {
-        message: 'Movie added to favorites',
+        message: "Movie added to favorites",
       },
     };
   }
 
   removeFromFavorites(movieId: string) {
-    // BUG: No validation that movieId is provided
-    const foundMovie = this.favorites.find((movie) => movie.imdbID === movieId);
-    if (!foundMovie) {
-      // BUG: Returning error instead of throwing
-      return new HttpException(
-        'Movie not found in favorites',
-        HttpStatus.NOT_FOUND,
-      );
+    if (
+      !movieId ||
+      typeof movieId !== "string" ||
+      movieId.trim().length === 0
+    ) {
+      throw new BadRequestException("Invalid movie ID");
     }
-    
-    // BUG: Inefficient - using filter creates new array
-    this.favorites = this.favorites.filter((movie) => movie.imdbID !== movieId);
+
+    this.loadFavorites();
+
+    const foundIndex = this.favorites.findIndex(
+      (movie) => movie.imdbID.toLowerCase() === movieId.toLowerCase(),
+    );
+
+    if (foundIndex === -1) {
+      throw new NotFoundException("Movie not found in favorites");
+    }
+
+    this.favorites.splice(foundIndex, 1);
     this.saveFavorites();
-    
+
     return {
       data: {
-        message: 'Movie removed from favorites',
+        message: "Movie removed from favorites",
       },
     };
   }
 
   getFavorites(page: number = 1, pageSize: number = 10) {
-    // BUG: Not reloading favorites from file - might be stale
-    // BUG: Throwing error when empty instead of returning empty array
-    if (this.favorites.length === 0) {
-      throw new HttpException('No favorites found', HttpStatus.NOT_FOUND);
+    this.loadFavorites();
+
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException("Page must be a positive integer");
     }
-    
-    // BUG: No validation that page is positive
-    // BUG: No validation that pageSize is positive
-    // BUG: If page is 0 or negative, startIndex becomes negative and slice behaves unexpectedly
+    if (!Number.isInteger(pageSize) || pageSize < 1) {
+      throw new BadRequestException("Page size must be a positive integer");
+    }
+
+    if (this.favorites.length === 0) {
+      return {
+        data: {
+          favorites: [],
+          count: 0,
+          totalResults: "0",
+          currentPage: page,
+          totalPages: 0,
+        },
+      };
+    }
+
     const startIndex = (page - 1) * pageSize;
     const endIndex = startIndex + pageSize;
     const paginatedFavorites = this.favorites.slice(startIndex, endIndex);
-    
-    // BUG: Inconsistent response structure
-    // BUG: totalResults is number but should be string to match search API response
+
+    if (paginatedFavorites.length === 0 && page > 1) {
+      throw new BadRequestException(`Page ${page} exceeds available pages`);
+    }
+
     return {
       data: {
         favorites: paginatedFavorites,
         count: paginatedFavorites.length,
-        totalResults: this.favorites.length, // BUG: Should be string to match API
+        totalResults: String(this.favorites.length),
         currentPage: page,
         totalPages: Math.ceil(this.favorites.length / pageSize),
       },
     };
   }
 }
-
